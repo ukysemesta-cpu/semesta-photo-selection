@@ -117,6 +117,68 @@ async function refreshDraftFromServer(){
   }
  }catch(err){console.warn("Draft refresh failed:",err);}
 }
+function setDownloadStatus(message,isError=false){
+ const el=$("downloadStatus");
+ if(!el)return;
+ el.textContent=message;
+ el.classList.toggle("error",!!isError);
+}
+function updateDownloadButton(){
+ const button=$("downloadSelected");
+ if(!button)return;
+ const count=selectedCount();
+ button.disabled=count===0 || downloadInProgress;
+ button.textContent=downloadInProgress?"Sedang Menyiapkan...":`Download Foto Pilihan (${count})`;
+}
+let downloadInProgress=false;
+async function downloadSelectedPhotos(){
+ const chosen=photos.filter(p=>p.selected && p.drive_file_id);
+ const missing=photos.filter(p=>p.selected && !p.drive_file_id).length;
+ if(!chosen.length){
+  setDownloadStatus("Tidak ada foto pilihan yang memiliki tautan file asli.",true);
+  return;
+ }
+ if(downloadInProgress)return;
+ const proceed=confirm(`Mulai download ${chosen.length} foto pilihan satu per satu? Browser mungkin meminta izin download beberapa file.`);
+ if(!proceed)return;
+ downloadInProgress=true;
+ updateDownloadButton();
+ let started=0;
+ setDownloadStatus(`Menyiapkan ${chosen.length} foto... Jangan tutup halaman ini.`);
+ // Use a stable named target to reuse one download tab instead of opening many tabs.
+ const targetName="semestaPhotoSequentialDownload";
+ const downloadWindow=window.open("about:blank",targetName);
+ if(!downloadWindow){
+  downloadInProgress=false;
+  updateDownloadButton();
+  setDownloadStatus("Browser memblokir tab download. Izinkan pop-up untuk situs galeri, lalu coba lagi.",true);
+  return;
+ }
+ for(let i=0;i<chosen.length;i++){
+  const photo=chosen[i];
+  const url=`https://drive.google.com/uc?export=download&id=${encodeURIComponent(photo.drive_file_id)}`;
+  try{
+   const link=document.createElement("a");
+   link.href=url;
+   link.target=targetName;
+   link.rel="noopener";
+   link.style.display="none";
+   document.body.appendChild(link);
+   link.click();
+   link.remove();
+   started++;
+   setDownloadStatus(`Memproses ${i+1}/${chosen.length}: ${photo.filename}`);
+  }catch(err){
+   console.error("Photo download start failed:",photo.filename,err);
+  }
+  if(i<chosen.length-1)await new Promise(resolve=>setTimeout(resolve,2200));
+ }
+ try{downloadWindow.close();}catch{}
+ downloadInProgress=false;
+ updateDownloadButton();
+ const suffix=missing?` ${missing} foto tidak memiliki ID Drive dan dilewati.`:"";
+ setDownloadStatus(`${started} dari ${chosen.length} permintaan download sudah dikirim ke browser.${suffix} Periksa daftar download browser; jika ada file gagal karena batas Google Drive, coba lagi setelah beberapa saat.`,started!==chosen.length);
+}
 function selectedCount(){return photos.filter(p=>p.selected).length;}
 function updateSelectionSummary(){
  const count=selectedCount(),limit=Number(gallery.selection_limit);
@@ -131,6 +193,7 @@ function updateSelectionSummary(){
  $("progressBar").style.width=progressPercent+"%";
  $("progressBar").parentElement.setAttribute("aria-valuenow",String(Math.round(progressPercent)));
  const locked=gallery.selection_status==="submitted" && !gallery.revision_allowed;
+ updateDownloadButton();
  $("submitSelection").disabled=locked;
  $("submitSelection").textContent=locked?"Pilihan Sudah Dikirim":(gallery.selection_status==="submitted"&&gallery.revision_allowed?"Kirim Revisi Foto":"Kirim Pilihan Foto");
  if($("draftSyncStatus")){
@@ -295,6 +358,7 @@ $("previewModal").addEventListener("click",e=>{if(e.target===$("previewModal"))c
 $("previewSelect").addEventListener("click",async()=>{const p=photos[currentIndex];if(!p)return;if(swipeMode){if(!p.selected)togglePhoto(p.id);advanceSwipe();}else{togglePhoto(p.id);openPreview(p.id);}});
 $("prevPhoto").addEventListener("click",()=>{if(!photos.length)return;currentIndex=(currentIndex-1+photos.length)%photos.length;openPreview(photos[currentIndex].id);});
 $("nextPhoto").addEventListener("click",()=>{if(!photos.length)return;currentIndex=(currentIndex+1)%photos.length;openPreview(photos[currentIndex].id);});
+$("downloadSelected").addEventListener("click",downloadSelectedPhotos);
 $("submitSelection").addEventListener("click",async()=>{
  const chosen=photos.filter(p=>p.selected);
  if(!chosen.length){alert("Pilih minimal satu foto terlebih dahulu.");return;}
