@@ -32,12 +32,6 @@ function prettyDate(value) {
   if (parts.length !== 3 || parts.some(Number.isNaN)) return "—";
   return new Date(parts[0],parts[1]-1,parts[2]).toLocaleDateString("id-ID",{day:"numeric",month:"long",year:"numeric"});
 }
-function prettyDateTime(value) {
-  if (!value) return "Belum pernah dilihat";
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return "Belum pernah dilihat";
-  return date.toLocaleString("id-ID", { day:"numeric", month:"short", year:"numeric", hour:"2-digit", minute:"2-digit" });
-}
 function addDays(dateValue, days) {
   const d = new Date(dateValue); d.setDate(d.getDate()+Number(days));
   return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}-${String(d.getDate()).padStart(2,"0")}`;
@@ -55,8 +49,7 @@ function mapGallery(row) {
     status: row.selection_status === "submitted" ? "submitted" : row.gallery_status,
     galleryStatus: row.gallery_status, selectionStatus: row.selection_status,
     editingStatus: row.editing_status || "Belum mulai", packageType: row.package_type || "file_only",
-    submittedAt: row.submitted_at, revisionAllowed: row.revision_allowed === true, isArchived: row.is_archived === true, archivedAt: row.archived_at || null,
-    viewCount: Number(row.view_count || 0), lastViewedAt: row.last_viewed_at || null
+    submittedAt: row.submitted_at, revisionAllowed: row.revision_allowed === true, isArchived: row.is_archived === true, archivedAt: row.archived_at || null
   };
 }
 function clientGalleryUrl(g) {
@@ -68,11 +61,17 @@ function clientProgressUrl(g) {
 function clientGalleryInviteMessage(g) {
   const name = String(g.clientName || "Kak").trim() || "Kak";
   const link = clientGalleryUrl(g);
-  return `Hallo Kak ${name},
+  return `Hallo Kak ${name}
 
-Silahkan pilih file yang mau kami editkan ya. Klik tombol pilih ❤️ dan berhenti saat sudah tidak bisa diklik lagi. Setelah itu, jangan lupa pencet tombol kirim yang akan langsung menuju WhatsApp kami.
+Ini link khusus untuk memilih foto ya, Kak. Nanti Kakak akan mendapatkan link ke-2 (Google Drive) setelah proses editing selesai.
 
-Link Galeri:
+Klik tombol ❤️ pada foto pilihan. Jika kuota sudah penuh, klik KIRIM PILIHAN FOTO.
+
+Pastikan pilihan sudah benar, ya! Foto yang sudah masuk proses editing tidak bisa diganti atau direvisi.
+
+Terima kasih dan salam bahagia selalu dari kami ❤️
+
+Link Pilih Foto:
 ${link}`;
 }
 async function copyText(value) {
@@ -108,24 +107,12 @@ function render() {
       (galleryStatusFilter==="revision" && g.revisionAllowed));
   $("galleryViewLabel").textContent = showArchivedGalleries ? `Arsip · ${rows.length} galeri` : `Galeri aktif · ${rows.length} galeri`;
   $("toggleArchived").textContent = showArchivedGalleries ? "Kembali ke Galeri Aktif" : "Lihat Arsip";
-  const purgeAllButton = $("purgeAllArchived");
-  if (purgeAllButton) {
-    const archivedCount = galleries.filter(g => g.isArchived).length;
-    purgeAllButton.hidden = !showArchivedGalleries || archivedCount === 0;
-    purgeAllButton.textContent = `Hapus Semua Arsip (${archivedCount})`;
-  }
   const body=$("galleryTable");
   if(!rows.length){body.innerHTML='<tr><td colspan="6" class="empty-cell">'+(showArchivedGalleries?'Belum ada galeri yang diarsipkan.':'Tidak ada galeri yang cocok.')+'</td></tr>';return;}
   body.innerHTML=rows.map(g=>{
     const statusText=isSubmitted(g)?"Sudah Submit":g.galleryStatus==="active"?"Menunggu Seleksi":"Draft";
     return `<tr>
-      <td>
-        <b>${escapeHtml(g.clientName)}</b>
-        <small class="gallery-view-meta" title="Jumlah kunjungan halaman galeri klien">
-          <span aria-hidden="true">◉</span> ${g.viewCount ? `${g.viewCount} kali dilihat` : "Belum dilihat"}
-          <br><span class="gallery-view-last">${escapeHtml(prettyDateTime(g.lastViewedAt))}</span>
-        </small>
-      </td>
+      <td><b>${escapeHtml(g.clientName)}</b></td>
       <td>${escapeHtml(g.galleryName)}</td>
       <td>${g.limit==="0"?"Tanpa batas":`${escapeHtml(g.limit)} foto`}</td>
       <td>${prettyDate(g.deadline)} <small>(${g.durationDays} hari)</small></td>
@@ -134,7 +121,7 @@ function render() {
           <option value="Belum mulai" ${g.editingStatus==="Belum mulai"?"selected":""}>Belum mulai</option>
           <option value="Sedang editing" ${g.editingStatus==="Sedang editing"?"selected":""}>Sedang editing</option>
           <option value="Selesai" ${g.editingStatus==="Selesai"?"selected":""}>Selesai (Paket File Saja)</option>
-          <option value="Selesai proses Cetak dan Album" ${g.editingStatus==="Selesai proses Cetak dan Album"?"selected":""}>Selesai proses Cetak</option>
+          <option value="Selesai proses Cetak dan Album" ${g.editingStatus==="Selesai proses Cetak dan Album"?"selected":""}>Selesai proses Cetak dan Album</option>
         </select>
       </td>
       <td class="actions-cell"><div class="actions-wrap">
@@ -491,219 +478,19 @@ async function downloadChosenFromComputer(g){
     startDriveDownloads(filtered,"pilihan klien");
   }catch(e){alert("Gagal menyiapkan download: "+(e.message||e));}
 }
-
-// LOCAL ORI -> EDIT: copy files from the administrator's hard disk.
-// Directory handles are stored in IndexedDB so Chrome/Edge can reuse them.
-const SEMESTA_LOCAL_DB="semesta-local-folders-v1";
-const SEMESTA_LOCAL_STORE="handles";
-let semestaOriHandle=null;
-let semestaEditHandle=null;
-
-function openSemestaLocalDB(){
-  return new Promise((resolve,reject)=>{
-    const req=indexedDB.open(SEMESTA_LOCAL_DB,1);
-    req.onupgradeneeded=()=>req.result.createObjectStore(SEMESTA_LOCAL_STORE);
-    req.onsuccess=()=>resolve(req.result);
-    req.onerror=()=>reject(req.error);
-  });
-}
-async function readSemestaFolderHandle(key){
-  const db=await openSemestaLocalDB();
-  return new Promise((resolve,reject)=>{
-    const tx=db.transaction(SEMESTA_LOCAL_STORE,"readonly");
-    const req=tx.objectStore(SEMESTA_LOCAL_STORE).get(key);
-    req.onsuccess=()=>{db.close();resolve(req.result||null);};
-    req.onerror=()=>{db.close();reject(req.error);};
-  });
-}
-async function saveSemestaFolderHandle(key,handle){
-  const db=await openSemestaLocalDB();
-  return new Promise((resolve,reject)=>{
-    const tx=db.transaction(SEMESTA_LOCAL_STORE,"readwrite");
-    tx.objectStore(SEMESTA_LOCAL_STORE).put(handle,key);
-    tx.oncomplete=()=>{db.close();resolve();};
-    tx.onerror=()=>{db.close();reject(tx.error);};
-  });
-}
-async function localHandlePermission(handle,mode){
-  if(!handle) return false;
-  let p=await handle.queryPermission({mode});
-  if(p!=="granted") p=await handle.requestPermission({mode});
-  return p==="granted";
-}
-const semestaFoldersReady=(async()=>{
-  try{
-    semestaOriHandle=await readSemestaFolderHandle("ori");
-    semestaEditHandle=await readSemestaFolderHandle("edit");
-  }catch(e){console.warn("Folder lokal belum tersimpan:",e);}
-})();
-async function chooseLocalFolders(){
-  if(!window.showDirectoryPicker || !window.indexedDB){
-    throw new Error("Penyalinan lokal membutuhkan Chrome atau Microsoft Edge terbaru melalui HTTPS.");
-  }
-  await semestaFoldersReady;
-
-  // Browsers require a fresh user gesture for each directory picker.
-  // Therefore ORI and EDIT are selected on separate clicks, then reused.
-  if(!semestaOriHandle){
-    alert("Pilih folder ORI pada jendela berikutnya. Setelah tersimpan, klik Salin ORI → EDIT lagi untuk memilih folder EDIT.");
-    semestaOriHandle=await window.showDirectoryPicker({id:"semesta-ori-folder",mode:"read"});
-    await saveSemestaFolderHandle("ori",semestaOriHandle);
-    return null;
-  }
-  if(!semestaEditHandle){
-    alert("Pilih folder EDIT pada jendela berikutnya. Setelah tersimpan, klik Salin ORI → EDIT sekali lagi untuk mulai menyalin.");
-    semestaEditHandle=await window.showDirectoryPicker({id:"semesta-edit-folder",mode:"readwrite"});
-    await saveSemestaFolderHandle("edit",semestaEditHandle);
-    return null;
-  }
-
-  if(!(await localHandlePermission(semestaOriHandle,"read"))){
-    semestaOriHandle=null;
-    await saveSemestaFolderHandle("ori",null);
-    alert("Izin akses folder ORI tidak tersedia. Klik tombol Salin ORI → EDIT untuk memilih ulang folder ORI.");
-    return null;
-  }
-  if(!(await localHandlePermission(semestaEditHandle,"readwrite"))){
-    semestaEditHandle=null;
-    await saveSemestaFolderHandle("edit",null);
-    alert("Izin akses folder EDIT tidak tersedia. Klik tombol Salin ORI → EDIT untuk memilih ulang folder EDIT.");
-    return null;
-  }
-  return {ori:semestaOriHandle,edit:semestaEditHandle};
-}
-function localFilenameBase(name){
-  return String(name||"").replace(/\.[^.]+$/,"").normalize("NFC").toLocaleLowerCase();
-}
-function localFileExtension(name){
-  return String(name||"").match(/\.([^.]+)$/)?.[1].toLowerCase()||"";
-}
-const LOCAL_IMAGE_EXTENSIONS=new Set([
-  "jpg","jpeg","tif","tiff","png","heic","heif","webp",
-  "cr2","cr3","nef","arw","raf","dng","orf","rw2","pef","srw"
-]);
-async function scanLocalOriFiles(dir,relativePath=[],out=[]){
-  for await(const entry of dir.values()){
-    if(entry.kind==="directory"){
-      await scanLocalOriFiles(entry,[...relativePath,entry.name],out);
-    }else if(entry.kind==="file" && LOCAL_IMAGE_EXTENSIONS.has(localFileExtension(entry.name))){
-      out.push({handle:entry,path:[...relativePath,entry.name],name:entry.name});
-    }
-  }
-  return out;
-}
-async function getOrCreateLocalTargetDirectory(root,parts){
-  let dir=root;
-  for(const part of parts) dir=await dir.getDirectoryHandle(part,{create:true});
-  return dir;
-}
 async function copyChosenOriToEdit(g){
   try{
-    // Open local folder pickers before awaiting Supabase so the browser's
-    // user-activation requirement for showDirectoryPicker is preserved.
-    const folders=await chooseLocalFolders();
-    if(!folders)return;
-    const {ori,edit}=folders;
     const chosen=await getSelectedPhotoRecords(g);
     if(!chosen.length){alert("Belum ada pilihan foto yang tersimpan.");return;}
-    const wanted=new Set(chosen.map(p=>localFilenameBase(p.filename)).filter(Boolean));
-    if(!wanted.size){alert("Data pilihan klien tidak memiliki nama file foto yang dapat dicocokkan.");return;}
-
-    const allFiles=await scanLocalOriFiles(ori);
-    const matches=allFiles.filter(f=>localFileExtension(f.name)==="cr3" && wanted.has(localFilenameBase(f.name)));
-    if(!matches.length){
-      const examples=[...wanted].slice(0,5).join(", ");
-      alert("Tidak ditemukan file RAW Canon (.CR3) yang cocok di folder ORI yang dipilih.\n\nNama dasar yang dicari antara lain:\n"+examples+"\n\nPastikan file .CR3 berada di ORI/RAW (atau subfolder di dalam ORI) dan nama dasarnya sama dengan JPG pilihan klien. Sistem hanya menyalin CR3, bukan JPG.");
+    // This action now downloads the selected original Drive files to Downloads.
+    // Admin can move them manually into the local EDIT folder, regardless of Drive folder layout.
+    const available=chosen.filter(photo=>photo.drive_file_id||photo.download_url);
+    if(!available.length){
+      alert("Foto pilihan belum memiliki ID file Google Drive. Jalankan Sinkronisasi Google Drive terlebih dahulu.");
       return;
     }
-
-    let copied=0,overwritten=0,failed=[];
-    for(const item of matches){
-      try{
-        const relativeDirs=item.path.slice(0,-1);
-        const targetDir=await getOrCreateLocalTargetDirectory(edit,relativeDirs);
-        const targetName=item.path[item.path.length-1];
-        let existed=false;
-        try{
-          await targetDir.getFileHandle(targetName,{create:false});
-          existed=true;
-        }catch(err){
-          if(err.name!=="NotFoundError") throw err;
-        }
-
-        // create:true returns the existing file handle when the name already exists.
-        // Writing the source File replaces its contents; ORI remains untouched.
-        const sourceFile=await item.handle.getFile();
-        const target=await targetDir.getFileHandle(targetName,{create:true});
-        const writable=await target.createWritable();
-        await writable.write(sourceFile);
-        await writable.close();
-        if(existed) overwritten++;
-        else copied++;
-      }catch(err){
-        failed.push(item.name+": "+(err.message||"gagal disalin"));
-      }
-    }
-    const missing=[...wanted].filter(base=>!matches.some(f=>localFilenameBase(f.name)===base));
-    let report=`Penyalinan lokal selesai.\n\nRAW CR3 baru disalin: ${copied} file\nRAW CR3 lama ditimpa: ${overwritten} file\nRAW CR3 tidak ditemukan: ${missing.length} nama file`;
-    if(missing.length) report+="\n\nTidak ditemukan:\n"+missing.slice(0,12).join("\n");
-    if(failed.length) report+="\n\nGagal disalin:\n"+failed.slice(0,8).join("\n");
-    alert(report);
-  }catch(e){
-    if(e.name==="AbortError") return;
-    alert("Gagal menyalin file ORI ke EDIT: "+(e.message||e));
-  }
-}
-
-
-// Hapus seluruh galeri arsip melalui Edge Function yang sama dengan hapus satu galeri.
-const purgeAllArchivedButton = $("purgeAllArchived");
-if (purgeAllArchivedButton) {
-  purgeAllArchivedButton.addEventListener("click", async () => {
-    const archived = galleries.filter(g => g.isArchived);
-    if (!archived.length) {
-      alert("Tidak ada galeri yang diarsipkan.");
-      return;
-    }
-    if (!confirm(
-      `Hapus PERMANEN semua ${archived.length} galeri yang diarsipkan?\\n\\n` +
-      `Data galeri, draft, pilihan, riwayat terkait, dan preview di Supabase Storage akan dibersihkan.\\n` +
-      `Foto asli di Google Drive TIDAK akan dihapus.\\n\\n` +
-      `Tindakan ini tidak dapat dibatalkan.`
-    )) return;
-
-    purgeAllArchivedButton.disabled = true;
-    const originalLabel = purgeAllArchivedButton.textContent;
-    const succeeded = [];
-    const failed = [];
-    try {
-      for (let i = 0; i < archived.length; i++) {
-        const gallery = archived[i];
-        purgeAllArchivedButton.textContent = `Menghapus ${i + 1}/${archived.length}...`;
-        try {
-          const { data, error } = await sb.functions.invoke("permanently-delete-gallery", {
-            body: { gallery_id: gallery.id }
-          });
-          if (error) throw error;
-          if (!data?.ok) throw new Error(data?.message || "Penghapusan tidak berhasil.");
-          succeeded.push(gallery);
-        } catch (error) {
-          failed.push({ gallery, message: error?.message || "Kesalahan tidak diketahui" });
-        }
-      }
-      await loadGalleries();
-      let report = `Penghapusan arsip selesai.\\n\\nBerhasil: ${succeeded.length} galeri`;
-      if (failed.length) {
-        report += `\\nGagal: ${failed.length} galeri\\n\\nGaleri yang gagal:`;
-        report += failed.map(item => `\\n• ${item.gallery.clientName} — ${item.gallery.galleryName}: ${item.message}`).join("");
-      }
-      report += "\\n\\nFoto asli Google Drive tetap aman.";
-      alert(report);
-    } finally {
-      purgeAllArchivedButton.disabled = false;
-      purgeAllArchivedButton.textContent = originalLabel;
-    }
-  });
+    startDriveDownloads(available,"ORI pilihan klien");
+  }catch(e){alert("Gagal menyiapkan file ORI: "+(e.message||e));}
 }
 
 $("galleryTable").addEventListener("click",async event=>{
@@ -732,7 +519,9 @@ $("galleryTable").addEventListener("click",async event=>{
     if(!g.isArchived){
       alert("Arsipkan galeri terlebih dahulu sebelum menghapus permanen.");return;
     }
-    if(!confirm(`Hapus permanen galeri "${g.galleryName}" milik ${g.clientName}?\\n\\nData galeri, draft, pilihan, riwayat terkait, dan preview di Supabase Storage akan dibersihkan.\\nFoto asli Google Drive tetap aman.\\n\\nTindakan ini tidak dapat dibatalkan.`))return;
+    const phrase = `HAPUS ${g.clientName}`;
+    const typed = prompt(`PERINGATAN: Penghapusan permanen tidak dapat dibatalkan.\n\nPreview di Supabase Storage juga akan dibersihkan. Foto asli Google Drive tetap aman.\n\nGaleri: ${g.galleryName}\nKlien: ${g.clientName}\n\nFoto asli di Google Drive tidak dihapus. Data galeri, draft, pilihan, dan riwayat terkait akan dihapus dari database.\n\nKetik persis: ${phrase}`);
+    if(typed !== phrase){ if(typed !== null) alert("Konfirmasi tidak cocok. Galeri tidak dihapus."); return; }
     const button=t.closest("[data-purge]");button.disabled=true;
     try{
       const {data,error}=await sb.functions.invoke("permanently-delete-gallery",{body:{gallery_id:g.id}});
