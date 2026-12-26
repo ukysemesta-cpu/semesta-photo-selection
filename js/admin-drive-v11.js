@@ -531,6 +531,18 @@ async function copyLocalFileToEdit(sourceFileHandle, editRoot, outputFolder, rel
 
 async function copyChosenOriToEdit(g){
   try{
+    if(!window.showDirectoryPicker){
+      alert("Fitur salin folder lokal memerlukan Google Chrome atau Microsoft Edge terbaru, melalui HTTPS atau localhost.");
+      return;
+    }
+
+    // IMPORTANT: invoke the native folder picker immediately while the
+    // button's user activation is still active. Do not await DB/network work first.
+    alert("Pilih folder induk proyek yang berisi folder ORI dan EDIT. File tidak akan diunduh dari Google Drive.");
+    const projectRoot = await window.showDirectoryPicker({mode:"readwrite"});
+    const oriRoot = await projectRoot.getDirectoryHandle("ORI");
+    const editRoot = await projectRoot.getDirectoryHandle("EDIT", {create:true});
+
     const chosen = await getSelectedPhotoRecords(g);
     if(!chosen.length){
       alert("Belum ada foto yang dipilih klien.");
@@ -548,16 +560,6 @@ async function copyChosenOriToEdit(g){
 
     const format = await choosePhotoFormat();
     if(!format) return;
-
-    if(!window.showDirectoryPicker){
-      alert("Fitur salin folder lokal memerlukan Google Chrome atau Microsoft Edge terbaru, melalui HTTPS atau localhost.");
-      return;
-    }
-
-    alert("Pilih folder induk proyek yang berisi folder ORI dan EDIT. File tidak akan diunduh dari Google Drive.");
-    const projectRoot = await window.showDirectoryPicker({mode:"readwrite"});
-    const oriRoot = await projectRoot.getDirectoryHandle("ORI");
-    const editRoot = await projectRoot.getDirectoryHandle("EDIT", {create:true});
 
     const sourceFiles = await collectLocalFilesRecursive(oriRoot);
     const wantedBases = new Set(selectedJpgNames.map(filenameBase));
