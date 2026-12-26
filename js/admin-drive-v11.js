@@ -529,6 +529,62 @@ async function copyLocalFileToEdit(sourceFileHandle, editRoot, outputFolder, rel
   }
 }
 
+
+function chooseDestinationFolderWithUserClick(){
+  return new Promise((resolve, reject) => {
+    const overlay = document.createElement("div");
+    overlay.style.cssText = [
+      "position:fixed","inset:0","z-index:999999","background:rgba(0,0,0,.58)",
+      "display:flex","align-items:center","justify-content:center","padding:20px"
+    ].join(";");
+    const panel = document.createElement("div");
+    panel.style.cssText = [
+      "width:min(440px,100%)","background:#fff","color:#17212b","border-radius:16px",
+      "padding:24px","box-shadow:0 18px 60px rgba(0,0,0,.3)","font:14px/1.5 Arial,sans-serif"
+    ].join(";");
+    const heading = document.createElement("div");
+    heading.textContent = "Pilih Folder Tujuan Salin";
+    heading.style.cssText = "font-size:18px;font-weight:700;margin-bottom:8px";
+    const description = document.createElement("div");
+    description.textContent = "Klik tombol di bawah untuk membuka Windows File Explorer, lalu pilih folder EDIT tujuan.";
+    description.style.cssText = "margin-bottom:18px;color:#4b5563";
+    const pickButton = document.createElement("button");
+    pickButton.type = "button";
+    pickButton.textContent = "Pilih Folder Tujuan";
+    pickButton.style.cssText = "background:#176b43;color:white;border:0;border-radius:9px;padding:12px 18px;font-weight:700;cursor:pointer;width:100%";
+    const cancelButton = document.createElement("button");
+    cancelButton.type = "button";
+    cancelButton.textContent = "Batal";
+    cancelButton.style.cssText = "background:#eef1f3;color:#25313b;border:0;border-radius:9px;padding:10px 18px;font-weight:600;cursor:pointer;width:100%;margin-top:9px";
+    panel.append(heading, description, pickButton, cancelButton);
+    overlay.append(panel);
+    document.body.append(overlay);
+
+    const cleanup = () => overlay.remove();
+    cancelButton.addEventListener("click", () => {
+      cleanup();
+      resolve(null);
+    }, {once:true});
+
+    pickButton.addEventListener("click", async () => {
+      // Must be called synchronously from this fresh button click.
+      try{
+        const handle = await window.showDirectoryPicker({mode:"readwrite"});
+        cleanup();
+        resolve(handle);
+      }catch(error){
+        if(error?.name === "AbortError"){
+          cleanup();
+          resolve(null);
+        }else{
+          cleanup();
+          reject(error);
+        }
+      }
+    }, {once:true});
+  });
+}
+
 async function copyChosenOriToEdit(g){
   try{
     if(!window.showDirectoryPicker){
@@ -536,12 +592,15 @@ async function copyChosenOriToEdit(g){
       return;
     }
 
-    // IMPORTANT: invoke the native folder picker immediately while the
-    // button's user activation is still active. Do not await DB/network work first.
-    alert("Pilih folder induk proyek yang berisi folder ORI dan EDIT. File tidak akan diunduh dari Google Drive.");
-    const projectRoot = await window.showDirectoryPicker({mode:"readwrite"});
-    const oriRoot = await projectRoot.getDirectoryHandle("ORI");
-    const editRoot = await projectRoot.getDirectoryHandle("EDIT", {create:true});
+    // First native Explorer dialog: select the source folder itself (ORI).
+    alert("LANGKAH 1/2: Pilih folder SUMBER yang berisi file asli JPG/RAW (folder ORI).");
+    const sourceRoot = await window.showDirectoryPicker({mode:"read"});
+    if(!sourceRoot) return;
+
+    // Second native Explorer dialog is launched from a new explicit button click,
+    // because browsers require a fresh user gesture for each folder picker.
+    const destinationRoot = await chooseDestinationFolderWithUserClick();
+    if(!destinationRoot) return;
 
     const chosen = await getSelectedPhotoRecords(g);
     if(!chosen.length){
@@ -561,7 +620,7 @@ async function copyChosenOriToEdit(g){
     const format = await choosePhotoFormat();
     if(!format) return;
 
-    const sourceFiles = await collectLocalFilesRecursive(oriRoot);
+    const sourceFiles = await collectLocalFilesRecursive(sourceRoot);
     const wantedBases = new Set(selectedJpgNames.map(filenameBase));
     const matches = sourceFiles.filter(item => {
       const ext = fileExtension(item.name);
@@ -574,9 +633,9 @@ async function copyChosenOriToEdit(g){
 
     if(!matches.length){
       alert(
-        `Tidak ditemukan file ${format.toUpperCase()} yang cocok di folder ORI.\\n\\n` +
+        `Tidak ditemukan file ${format.toUpperCase()} yang cocok di folder sumber.\\n\\n` +
         `Foto pilihan klien: ${selectedJpgNames.length}\\n` +
-        "Pastikan nama dasar file di ORI sama dengan JPG yang diunggah ke galeri."
+        "Pastikan nama dasar file di folder sumber sama dengan JPG yang diunggah ke galeri."
       );
       return;
     }
@@ -596,7 +655,7 @@ async function copyChosenOriToEdit(g){
       try{
         await copyLocalFileToEdit(
           item.handle,
-          editRoot,
+          destinationRoot,
           destinationType,
           relativeParent,
           item.name
@@ -619,8 +678,8 @@ async function copyChosenOriToEdit(g){
       `File berhasil disalin: ${copied}\\n` +
       `File tidak ditemukan: ${uniqueMissing.length}\\n` +
       `Gagal disalin: ${failures.length}\\n\\n` +
-      "Folder tujuan: EDIT/JPG dan/atau EDIT/RAW.\\n" +
-      "Struktur subfolder ORI dipertahankan. File ORI tidak diubah atau dihapus.";
+      "Folder tujuan: folder yang dipilih admin, dengan subfolder JPG dan/atau RAW.\\n" +
+      "File sumber tidak diubah atau dihapus.";
 
     if(uniqueMissing.length){
       summary += "\\n\\nTidak ditemukan:\\n" + uniqueMissing.slice(0,20).join("\\n");
@@ -634,9 +693,9 @@ async function copyChosenOriToEdit(g){
   }catch(error){
     if(error?.name === "AbortError") return;
     const message = error?.name === "NotFoundError"
-      ? "Folder ORI tidak ditemukan di dalam folder induk yang dipilih. Pilih folder induk yang benar."
+      ? "Folder sumber atau tujuan tidak dapat diakses. Pastikan folder masih tersedia dan izinkan akses."
       : (error.message || String(error));
-    alert("Gagal menyalin file lokal ke EDIT: " + message);
+    alert("Gagal menyalin file lokal ke folder tujuan: " + message);
   }
 }
 
