@@ -416,8 +416,13 @@ async function exportRecap(g){
 
 // Client-selected photos are downloaded directly from their Google Drive file IDs.
 // No local folder picker or folder-structure assumptions are needed.
-const RAW_EXTENSIONS=new Set(["cr2","cr3","nef","nrw","arw","raf","dng","orf","rw2","rwl","pef","srw","3fr","iiq","k25","kdc","mos","mrw","x3f"]);
-function filenameBase(filename){return String(filename||"").replace(/\\.[^.]+$/, "").toLowerCase();}
+const RAW_EXTENSIONS=new Set([
+  "3fr","ari","arw","bay","cap","cr2","cr3","crw","dcs","dcr","dng","drf",
+  "eip","erf","fff","gpr","iiq","k25","kdc","kdc","mdc","mef","mos","mrw",
+  "nef","nrw","obm","orf","pef","ptx","pxn","qtk","raf","raw","rwl","rw2",
+  "rwz","sr2","srf","srw","sti","tif","x3f"
+]);
+function filenameBase(filename){return String(filename||"").replace(/\.[^.]+$/, "").toLowerCase();}
 function fileExtension(filename){return String(filename||"").match(/\.([^.]+)$/)?.[1].toLowerCase()||"";}
 async function chosenPhotoRecords(g){
   const rows=await getSelectedPhotoRecords(g);
