@@ -61,17 +61,11 @@ function clientProgressUrl(g) {
 function clientGalleryInviteMessage(g) {
   const name = String(g.clientName || "Kak").trim() || "Kak";
   const link = clientGalleryUrl(g);
-  return `Hallo Kak ${name}
+  return `Hallo Kak ${name},
 
-Ini link khusus untuk memilih foto ya, Kak. Nanti Kakak akan mendapatkan link ke-2 (Google Drive) setelah proses editing selesai.
+Silahkan pilih file yang mau kami editkan ya. Klik tombol pilih ❤️ dan berhenti saat sudah tidak bisa diklik lagi. Setelah itu, jangan lupa pencet tombol kirim yang akan langsung menuju WhatsApp kami.
 
-Klik tombol ❤️ pada foto pilihan. Jika kuota sudah penuh, klik KIRIM PILIHAN FOTO.
-
-Pastikan pilihan sudah benar, ya! Foto yang sudah masuk proses editing tidak bisa diganti atau direvisi.
-
-Terima kasih dan salam bahagia selalu dari kami ❤️
-
-Link Pilih Foto:
+Link Galeri:
 ${link}`;
 }
 async function copyText(value) {
@@ -422,7 +416,8 @@ async function exportRecap(g){
 
 // Client-selected photos are downloaded directly from their Google Drive file IDs.
 // No local folder picker or folder-structure assumptions are needed.
-const RAW_EXTENSIONS=new Set(["cr2","cr3","nef","arw","raf","dng","orf","rw2","pef","srw"]);
+const RAW_EXTENSIONS=new Set(["cr2","cr3","nef","nrw","arw","raf","dng","orf","rw2","rwl","pef","srw","3fr","iiq","k25","kdc","mos","mrw","x3f"]);
+function filenameBase(filename){return String(filename||"").replace(/\\.[^.]+$/, "").toLowerCase();}
 function fileExtension(filename){return String(filename||"").match(/\.([^.]+)$/)?.[1].toLowerCase()||"";}
 async function chosenPhotoRecords(g){
   const rows=await getSelectedPhotoRecords(g);
@@ -478,19 +473,169 @@ async function downloadChosenFromComputer(g){
     startDriveDownloads(filtered,"pilihan klien");
   }catch(e){alert("Gagal menyiapkan download: "+(e.message||e));}
 }
+function isJpgExtension(ext){
+  return ext === "jpg" || ext === "jpeg";
+}
+
+function isRawExtension(ext){
+  return RAW_EXTENSIONS.has(ext);
+}
+
+async function collectLocalFilesRecursive(directoryHandle, relativePath = ""){
+  const collected = [];
+  for await (const entry of directoryHandle.values()){
+    if(entry.kind === "file"){
+      collected.push({
+        handle: entry,
+        name: entry.name,
+        relativePath: relativePath ? `${relativePath}/${entry.name}` : entry.name
+      });
+    }else if(entry.kind === "directory"){
+      const child = await directoryHandle.getDirectoryHandle(entry.name);
+      const nested = await collectLocalFilesRecursive(
+        child,
+        relativePath ? `${relativePath}/${entry.name}` : entry.name
+      );
+      collected.push(...nested);
+    }
+  }
+  return collected;
+}
+
+async function getOrCreateDirectoryPath(rootHandle, pathParts){
+  let current = rootHandle;
+  for(const part of pathParts){
+    if(!part) continue;
+    current = await current.getDirectoryHandle(part, {create:true});
+  }
+  return current;
+}
+
+async function copyLocalFileToEdit(sourceFileHandle, editRoot, outputFolder, relativePath, fileName){
+  const pathParts = relativePath ? relativePath.split("/") : [];
+  const destinationDirectory = await getOrCreateDirectoryPath(
+    editRoot,
+    [outputFolder, ...pathParts]
+  );
+  const sourceFile = await sourceFileHandle.getFile();
+  const targetHandle = await destinationDirectory.getFileHandle(fileName, {create:true});
+  const writable = await targetHandle.createWritable();
+  try{
+    await writable.write(sourceFile);
+    await writable.close();
+  }catch(error){
+    try{ await writable.abort(); }catch(_){}
+    throw error;
+  }
+}
+
 async function copyChosenOriToEdit(g){
   try{
-    const chosen=await getSelectedPhotoRecords(g);
-    if(!chosen.length){alert("Belum ada pilihan foto yang tersimpan.");return;}
-    // This action now downloads the selected original Drive files to Downloads.
-    // Admin can move them manually into the local EDIT folder, regardless of Drive folder layout.
-    const available=chosen.filter(photo=>photo.drive_file_id||photo.download_url);
-    if(!available.length){
-      alert("Foto pilihan belum memiliki ID file Google Drive. Jalankan Sinkronisasi Google Drive terlebih dahulu.");
+    const chosen = await getSelectedPhotoRecords(g);
+    if(!chosen.length){
+      alert("Belum ada foto yang dipilih klien.");
       return;
     }
-    startDriveDownloads(available,"ORI pilihan klien");
-  }catch(e){alert("Gagal menyiapkan file ORI: "+(e.message||e));}
+
+    const selectedJpgNames = chosen
+      .map(photo => String(photo.filename || "").trim())
+      .filter(name => isJpgExtension(fileExtension(name)));
+
+    if(!selectedJpgNames.length){
+      alert("Pilihan klien tidak berisi nama file JPG/JPEG. Pastikan foto galeri menggunakan JPG sebagai acuan pilihan.");
+      return;
+    }
+
+    const format = await choosePhotoFormat();
+    if(!format) return;
+
+    if(!window.showDirectoryPicker){
+      alert("Fitur salin folder lokal memerlukan Google Chrome atau Microsoft Edge terbaru, melalui HTTPS atau localhost.");
+      return;
+    }
+
+    alert("Pilih folder induk proyek yang berisi folder ORI dan EDIT. File tidak akan diunduh dari Google Drive.");
+    const projectRoot = await window.showDirectoryPicker({mode:"readwrite"});
+    const oriRoot = await projectRoot.getDirectoryHandle("ORI");
+    const editRoot = await projectRoot.getDirectoryHandle("EDIT", {create:true});
+
+    const sourceFiles = await collectLocalFilesRecursive(oriRoot);
+    const wantedBases = new Set(selectedJpgNames.map(filenameBase));
+    const matches = sourceFiles.filter(item => {
+      const ext = fileExtension(item.name);
+      const isWantedType =
+        (format === "jpg" && isJpgExtension(ext)) ||
+        (format === "raw" && isRawExtension(ext)) ||
+        (format === "both" && (isJpgExtension(ext) || isRawExtension(ext)));
+      return isWantedType && wantedBases.has(filenameBase(item.name));
+    });
+
+    if(!matches.length){
+      alert(
+        `Tidak ditemukan file ${format.toUpperCase()} yang cocok di folder ORI.\\n\\n` +
+        `Foto pilihan klien: ${selectedJpgNames.length}\\n` +
+        "Pastikan nama dasar file di ORI sama dengan JPG yang diunggah ke galeri."
+      );
+      return;
+    }
+
+    let copied = 0;
+    const failures = [];
+    for(const item of matches){
+      const ext = fileExtension(item.name);
+      const destinationType = isJpgExtension(ext) ? "JPG" : "RAW";
+      const relativeParentParts = item.relativePath.includes("/")
+        ? item.relativePath.slice(0, item.relativePath.lastIndexOf("/")).split("/")
+        : [];
+      const cleanedParentParts = relativeParentParts.filter(part =>
+        !["jpg","jpeg","raw"].includes(part.toLowerCase())
+      );
+      const relativeParent = cleanedParentParts.join("/");
+      try{
+        await copyLocalFileToEdit(
+          item.handle,
+          editRoot,
+          destinationType,
+          relativeParent,
+          item.name
+        );
+        copied++;
+      }catch(error){
+        failures.push(`${item.relativePath}: ${error.message || error}`);
+      }
+    }
+
+    const matchedBases = new Set(matches.map(item => filenameBase(item.name)));
+    const missing = selectedJpgNames
+      .filter(name => !matchedBases.has(filenameBase(name)));
+    const uniqueMissing = [...new Set(missing)];
+
+    let summary =
+      `Selesai menyalin file pilihan klien.\\n\\n` +
+      `Format: ${format === "jpg" ? "JPG saja" : format === "raw" ? "RAW saja" : "JPG + RAW"}\\n` +
+      `Foto pilihan klien: ${selectedJpgNames.length}\\n` +
+      `File berhasil disalin: ${copied}\\n` +
+      `File tidak ditemukan: ${uniqueMissing.length}\\n` +
+      `Gagal disalin: ${failures.length}\\n\\n` +
+      "Folder tujuan: EDIT/JPG dan/atau EDIT/RAW.\\n" +
+      "Struktur subfolder ORI dipertahankan. File ORI tidak diubah atau dihapus.";
+
+    if(uniqueMissing.length){
+      summary += "\\n\\nTidak ditemukan:\\n" + uniqueMissing.slice(0,20).join("\\n");
+      if(uniqueMissing.length > 20) summary += `\\n...dan ${uniqueMissing.length - 20} lainnya.`;
+    }
+    if(failures.length){
+      summary += "\\n\\nGagal:\\n" + failures.slice(0,10).join("\\n");
+      if(failures.length > 10) summary += `\\n...dan ${failures.length - 10} lainnya.`;
+    }
+    alert(summary);
+  }catch(error){
+    if(error?.name === "AbortError") return;
+    const message = error?.name === "NotFoundError"
+      ? "Folder ORI tidak ditemukan di dalam folder induk yang dipilih. Pilih folder induk yang benar."
+      : (error.message || String(error));
+    alert("Gagal menyalin file lokal ke EDIT: " + message);
+  }
 }
 
 $("galleryTable").addEventListener("click",async event=>{
